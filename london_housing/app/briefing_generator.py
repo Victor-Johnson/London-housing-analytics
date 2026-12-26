@@ -14,36 +14,40 @@ def get_client() -> openai.OpenAI:
     return _client
 
 
-def generate_briefing(month: str, rising: list, falling: list) -> str:
-    rising_text = "\n".join([
-        f"- {r[0]}, {r[1]}: median price £{r[2]:,.0f}, {r[3]:+}% month-on-month ({r[4]} transactions)"
-        for r in rising
-    ])
-    falling_text = "\n".join([
-        f"- {f[0]}, {f[1]}: median price £{f[2]:,.0f}, {f[3]:+}% month-on-month ({f[4]} transactions)"
-        for f in falling
-    ])
+def _lines(rows):
+    return "\n".join(
+        f"- {', '.join(str(part) for part in row[:-3] if part)}: median £{row[-3]:,.0f}, {row[-2]:+}% ({row[-1]:,} sales)"
+        for row in rows
+    )
 
-    prompt = f"""You are a UK property market analyst writing a monthly briefing.
 
-Month: {month}
+def generate_briefing(month: str, rising: list, falling: list, overview: tuple, types: list, regions: list,
+                      compared_with: str) -> str:
+    """Put already-calculated figures into words. The model is never asked to work anything out."""
+    prompt = f"""You are a UK property market analyst writing a short briefing.
 
-Top 3 rising areas:
-{rising_text}
+Period: the three months ending {month}, England and Wales.
+Whole market: median £{overview[0]:,.0f}, {overview[1]:+}% on a year earlier ({overview[2]:,} sales registered so far).
 
-Top 3 falling areas:
-{falling_text}
+By property type, change on a year earlier:
+{_lines(types)}
 
-Write a concise, professional market briefing (3-4 short paragraphs) covering:
-1. What's happening in the rising areas and possible drivers
-2. What's happening in the falling areas and possible drivers
-3. Any caveat worth noting if a sample size looks small
+By region, change on a year earlier:
+{_lines(regions)}
 
-Keep it factual and avoid speculation beyond what the data supports."""
+Districts with the largest rises, compared with {compared_with}:
+{_lines(rising)}
+
+Districts with the largest falls, compared with {compared_with}:
+{_lines(falling)}
+
+Write 2-3 short paragraphs: the overall picture, then the districts that stand out, then one
+caveat about sample sizes or the mix of homes sold. Use only the figures above, quote them
+exactly, and do not suggest causes the data cannot show. Plain text, no headings."""
 
     response = get_client().chat.completions.create(
         model="gpt-4o",
-        max_tokens=200,
+        max_tokens=500,
         messages=[{"role": "user", "content": prompt}]
     )
 

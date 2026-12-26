@@ -26,25 +26,6 @@ def get_complete_months(db_path: str) -> list[str]:
     return [row[0] for row in rows]
 
 
-def get_top_rising(month: str, min_transactions: int = 20, limit: int = 3):
-    con = duckdb.connect(get_db_path(), read_only=True)
-    result = con.execute("""
-        select
-            district,
-            county,
-            median_price,
-            mom_change_pct,
-            transaction_count
-        from fct_price_index
-        where transfer_month = ?
-        and transaction_count >= ?
-        and mom_change_pct is not null
-        order by mom_change_pct desc
-        limit ?
-    """, [month, min_transactions, limit]).fetchall()
-    con.close()
-    return result
-
 def get_district_prices():
     con = duckdb.connect(get_db_path(), read_only=True)
     result = con.execute("""
@@ -78,25 +59,5 @@ def get_district_rents():
         WHERE time_period = (SELECT MAX(time_period) FROM fct_rents)
         ORDER BY rental_price ASC
     """).fetchall()
-    con.close()
-    return result
-
-
-def get_top_falling(month: str, min_transactions: int = 20, limit: int = 3):
-    con = duckdb.connect(get_db_path(), read_only=True)
-    result = con.execute("""
-        select
-            district,
-            county,
-            median_price,
-            mom_change_pct,
-            transaction_count
-        from fct_price_index
-        where transfer_month = ?
-        and transaction_count >= ?
-        and mom_change_pct is not null
-        order by mom_change_pct asc
-        limit ?
-    """, [month, min_transactions, limit]).fetchall()
     con.close()
     return result

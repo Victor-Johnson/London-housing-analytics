@@ -3,42 +3,22 @@ from types import SimpleNamespace
 from app import briefing_generator
 
 
-class FakeCompletions:
-    def __init__(self):
-        self.last_kwargs = None
+def test_prompt_contains_only_the_calculated_figures(monkeypatch):
+    sent = {}
 
-    def create(self, **kwargs):
-        self.last_kwargs = kwargs
-        message = SimpleNamespace(content="Mocked briefing text.")
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+    def create(**kwargs):
+        sent.update(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Mocked briefing text."))])
 
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(briefing_generator, "get_client", lambda: client)
 
-def test_generate_briefing_returns_completion_text(monkeypatch):
-    fake_completions = FakeCompletions()
-    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
-    monkeypatch.setattr(briefing_generator, "get_client", lambda: fake_client)
-
-    rising = [("Hackney", "Greater London", 500000, 12.0, 40)]
-    falling = [("Barking", "Greater London", 250000, -8.0, 30)]
-
-    result = briefing_generator.generate_briefing("2024-01-01", rising, falling)
+    result = briefing_generator.generate_briefing(
+        "January 2024", [("Hackney", "Greater London", 500000, 12.0, 1240)], [("Barking", None, 250000, -8.0, 130)],
+        (290000, 1.5, 150000), [("terraced", 240000, 2.0, 40000)], [("London", 530000, -1.0, 20000)], "previous month")
 
     assert result == "Mocked briefing text."
-
-
-def test_generate_briefing_includes_district_data_in_prompt(monkeypatch):
-    fake_completions = FakeCompletions()
-    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
-    monkeypatch.setattr(briefing_generator, "get_client", lambda: fake_client)
-
-    rising = [("Hackney", "Greater London", 500000, 12.0, 40)]
-    falling = [("Barking", "Greater London", 250000, -8.0, 30)]
-
-    briefing_generator.generate_briefing("2024-01-01", rising, falling)
-
-    prompt = fake_completions.last_kwargs["messages"][0]["content"]
-    assert "Hackney" in prompt
-    assert "Barking" in prompt
-    assert "2024-01-01" in prompt
-    assert "median price £500,000, +12.0%" in prompt
-    assert "median price £250,000, -8.0%" in prompt
+    prompt = sent["messages"][0]["content"]
+    for expected in ("January 2024", "median £290,000, +1.5%", "Hackney, Greater London: median £500,000, +12.0% (1,240 sales)",
+                     "Barking: median £250,000, -8.0%", "terraced: median £240,000", "London: median £530,000", "previous month"):
+        assert expected in prompt
