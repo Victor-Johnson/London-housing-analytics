@@ -146,24 +146,4 @@ def load_into_duckdb(s3_uri: str, db_path: str) -> int:
 
 
 if __name__ == "__main__":
-    db_path = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "london_housing.duckdb"
-    )
-    latest_date, url = find_latest_xlsx_url()
-    tmp_xlsx = "/tmp/pipr-latest.xlsx"
-    tmp_csv = f"/tmp/pipr-{latest_date:%Y-%m}.csv"
-
-    try:
-        download(url, tmp_xlsx)
-        row_count = parse_and_filter(tmp_xlsx, tmp_csv)
-        if row_count == 0:
-            print("No local-authority rows found — aborting without writing to S3 or DuckDB.")
-            sys.exit(1)
-        s3_key = f"rents/pipr-{latest_date:%Y-%m}.csv"
-        s3_uri = upload_to_s3(tmp_csv, s3_key)
-        load_into_duckdb(s3_uri, db_path)
-        print("\nDone.")
-    finally:
-        for tmp in (tmp_xlsx, tmp_csv):
-            if os.path.exists(tmp):
-                os.remove(tmp)
+    raise SystemExit("Launch housing_refresh in Dagster; direct writes to the app database are retired.")

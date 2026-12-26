@@ -17,7 +17,9 @@ import os
 import duckdb
 import pytest
 
-from app.queries import DB_PATH
+from app.queries import get_db_path
+
+DB_PATH = get_db_path()
 
 # Every table a Streamlit page queries directly. Add to this when a new page
 # or query function starts depending on a new mart.

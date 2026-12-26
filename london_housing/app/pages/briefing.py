@@ -6,13 +6,13 @@ import streamlit as st
 import duckdb
 import pandas as pd
 import plotly.express as px
-from app.queries import get_top_rising, get_top_falling, DB_PATH
+from app.queries import get_top_rising, get_top_falling, get_db_path
 from app.briefing_generator import generate_briefing
 
 
 @st.cache_data(ttl=3600)
-def get_available_months():
-    con = duckdb.connect(DB_PATH, read_only=True)
+def get_available_months(db_path):
+    con = duckdb.connect(db_path, read_only=True)
     rows = con.execute("""
         SELECT DISTINCT strftime(transfer_month, '%Y-%m-%d')
         FROM fct_price_index
@@ -38,7 +38,10 @@ with st.expander("Where this data comes from"):
         "that month are excluded so the ranking isn't skewed by a handful of deals."
     )
 
-months = get_available_months()
+months = get_available_months(get_db_path())
+if not months:
+    st.info("No price history is available yet.")
+    st.stop()
 month = st.selectbox("Select a month", months)
 
 if st.button("Generate Briefing"):

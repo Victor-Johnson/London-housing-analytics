@@ -11,4 +11,7 @@ london_housing/london_housing.duckdb
 data/
 Pictures/
 logs/
+.dagster/
+.deploy/
+test-results/
 nginx-housing.conf

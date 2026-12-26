@@ -1,13 +1,18 @@
 import duckdb
 import os
+from warehouse import current_db_path
 
 DB_PATH = os.getenv(
     "DB_PATH",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "london_housing.duckdb")
 )
 
+
+def get_db_path():
+    return current_db_path(DB_PATH)
+
 def get_top_rising(month: str, min_transactions: int = 20, limit: int = 3):
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = duckdb.connect(get_db_path(), read_only=True)
     result = con.execute("""
         select
             district,
@@ -25,7 +30,7 @@ def get_top_rising(month: str, min_transactions: int = 20, limit: int = 3):
     return result
 
 def get_district_prices():
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = duckdb.connect(get_db_path(), read_only=True)
     result = con.execute("""
         SELECT
             district,
@@ -43,7 +48,7 @@ def get_district_prices():
 
 
 def get_district_rents():
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = duckdb.connect(get_db_path(), read_only=True)
     result = con.execute("""
         SELECT
             district,
@@ -62,7 +67,7 @@ def get_district_rents():
 
 
 def get_top_falling(month: str, min_transactions: int = 20, limit: int = 3):
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = duckdb.connect(get_db_path(), read_only=True)
     result = con.execute("""
         select
             district,

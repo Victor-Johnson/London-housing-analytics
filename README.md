@@ -1,14 +1,30 @@
 # London Housing — Analytics Engineering Pipeline
 
-**Stack:** dbt · DuckDB · Python · S3 · Streamlit · OpenAI · Docker · GitHub Actions
+**Stack:** Dagster · dbt · DuckDB · Python · S3 · Streamlit · OpenAI · Docker · GitHub Actions
 
-See which UK districts you can actually afford to buy or rent in, and get an AI-written take on where prices are moving this month — backed by a real analytics engineering pipeline underneath. Ingests HM Land Registry Price Paid data, the UK House Price Index, and ONS rental statistics, transforms them through a layered dbt model, and surfaces them through a three-page Streamlit app.
+See which UK districts you can actually afford to buy or rent in, and get an AI-written take on where prices are moving this month — backed by a real analytics engineering pipeline underneath. Ingests HM Land Registry Price Paid data, the UK House Price Index, and ONS rental statistics, transforms them through a layered dbt model, and surfaces them through a four-page Streamlit app.
 
 ## Live demo
 
 **[housing.victorjohnson.dev](https://housing.victorjohnson.dev)**
 
 ## Streamlit app
+
+**Find My Area** — a guided shortlist for renters and buyers, with location filters,
+bedroom/property preferences, a monthly reserve, and side-by-side comparison of up
+to three districts. Download the shortlist or comparison as CSV. Buying combines
+an illustrative 4.5× household income limit with the entered mortgage-payment
+limit; renting deducts any entered bills and reserve from the housing budget.
+When nothing fits, the page shows budget shortfalls separately.
+
+Recommendations describe district-level financial fit, not available homes,
+mortgage approval, schools, safety or commute quality. Buyer estimates use median
+prices from a common 12-month window ending two months before the latest sales
+month, with at least 20 qualifying transactions. Rental estimates use the latest
+source month and exact bedroom category. Source periods and stale-data notices
+are displayed. Existing ingestion correction gaps remain a separate pipeline
+workstream; the page does not certify source correctness. Personal inputs are
+kept only in the active Streamlit session, with no account or user database.
 
 **Market briefing** — an AI model ranks districts by month-on-month price change and writes a short, factual summary of what moved.
 
@@ -25,13 +41,18 @@ See which UK districts you can actually afford to buy or rent in, and get an AI-
 ## Architecture
 
 ```text
-S3 (raw CSVs)
-    └── ingest/load_raw.py, load_rents.py   # loads raw_transactions, raw_hpi, raw_rents into DuckDB
-        └── staging/             # clean column names, cast types, decode codes, normalise district names
-            └── intermediate/    # filter non-market transfers, add price bands & date parts
-                └── marts/       # fct_transactions, fct_price_index, fct_rents, dim_location, dim_property, dim_time
-                    └── app/     # Streamlit reads from DuckDB → OpenAI generates briefing
+Dagster daily schedule / manual job
+    ├── Land Registry Price Paid → immutable S3 archive
+    ├── UK HPI → immutable S3 archive
+    └── ONS PIPR → immutable S3 archive
+        └── isolated DuckDB candidate → dbt build → app/data checks
+            └── atomic snapshot publication → Streamlit
 ```
+
+See [OPERATIONS.md](OPERATIONS.md) for setup, first-run reconciliation, the
+Dagster UI, CI/CD, deployment secrets and rollback. Docker Compose runs the app,
+Dagster code service, webserver, daemon and PostgreSQL. The daily schedule starts
+disabled until the first successful refresh is reviewed.
 
 ## Data sources
 
@@ -41,16 +62,18 @@ S3 (raw CSVs)
 | UK House Price Index (HPI) | Monthly regional average prices and index values |
 | ONS Price Index of Private Rents (PIPR) | Monthly local-authority average rents, England & Wales |
 
-All three are ingested as CSV via S3 (`ingest/load_raw.py` for Land Registry/HPI, `ingest/load_rents.py` for ONS — the latter scrapes ONS's dataset page each run since, unlike Land Registry, it publishes no stable "latest" URL).
+Dagster discovers the latest releases and archives original files to S3. Loaders read downloaded local files into a candidate database. Legacy direct-write entrypoints are retired.
 
 ## Project structure
 
 ```text
 london_housing/
+├── orchestration/                       # Dagster assets, source discovery, safe publishing and tests
+├── warehouse.py                         # Shared snapshot resolution for app and pipeline
 ├── ingest/
-│   ├── load_raw.py                        # S3 → DuckDB ingestion (Land Registry, HPI)
-│   ├── load_rents.py                      # scrapes ONS for the latest PIPR release → S3 → DuckDB
-│   └── refresh.py                         # monthly incremental Land Registry refresh
+│   ├── load_raw.py                        # retired direct-write entrypoint
+│   ├── load_rents.py                      # legacy helpers; direct execution retired
+│   └── refresh.py                         # compatibility wrapper that submits a Dagster job
 ├── models/
 │   ├── staging/
 │   │   ├── stg_transactions.sql           # decoded property types, tenure, address cleanup
@@ -81,64 +104,26 @@ london_housing/
 
 ## Quickstart
 
-### 1. Environment setup
+1. Preserve your existing `.env`, or copy `.env.example` and fill in the required
+   credentials and PostgreSQL password.
+2. Follow the [first setup / migration steps](OPERATIONS.md#first-setup--migration).
+   The first reconciliation uses the full Price Paid dataset and needs substantially
+   more disk space than a monthly update.
+3. Launch `housing_refresh` in Dagster, check the result, then enable its daily schedule.
+
+For local tests:
 
 ```bash
-python -m venv env && source env/bin/activate
-pip install -r requirements.txt -r requirements-pipeline.txt
-```
-
-### 2. Configure credentials
-
-Create a `.env` file in the project root:
-
-```env
-AWS_KEY_ID=your_key
-AWS_SECRET=your_secret
-AWS_REGION=eu-west-2
-AWS_BUCKET=victor-london-housing-analytics
-OPENAI_API_KEY=your_key
-```
-
-### 3. Configure dbt profile
-
-Add to `~/.dbt/profiles.yml`:
-
-```yaml
-london_housing:
-  target: dev
-  outputs:
-    dev:
-      type: duckdb
-      path: ../london_housing.duckdb
-      threads: 1
-```
-
-### 4. Run the pipeline
-
-```bash
+pip install -r requirements-dev.txt
 cd london_housing
-python ingest/load_raw.py    # ingest Land Registry + HPI from S3
-python ingest/load_rents.py  # ingest the latest ONS PIPR release
-dbt run                      # build all models
-dbt test                     # run data quality tests
+python -m pytest -q
 ```
 
-### 5. Run the app
-
-```bash
-streamlit run london_housing/app/streamlit.py
-```
-
-## Testing & CI
-
-- **dbt tests** — schema tests (`not_null`, `unique`, `accepted_values`, `relationships`) across staging, intermediate and mart models, including referential integrity between the fact and dimension tables and documented data-quality caveats (e.g. the postcode gaps in source data, and the handful of ONS-vs-Land-Registry district naming differences normalised in `stg_rents.sql`). Run with `dbt test`.
-- **pytest** — unit tests for the Python app layer: the mortgage and rent affordability calculators, the DuckDB query functions (against a fixture database), and the AI briefing generator (with the OpenAI client mocked). Run with `cd london_housing && pytest`.
-- **CI** (`.github/workflows/ci.yml`) runs both on every push and pull request. Deploys (`.github/workflows/deploy.yml`) only trigger once CI has passed on `main`, so a broken model or test can't reach the live demo.
-
-## Deployment
-
-Deployed via Docker Compose with Caddy handling HTTPS automatically. GitHub Actions deploys to the VPS once CI passes on `main`.
+CI tests the app and complete fixture-based pipeline, including actual dbt builds,
+then builds and smoke-tests the container stack. Successful trusted main pushes
+can deploy the exact tested commit to the VPS with preflight validation and rollback.
+See [CI and deployment](OPERATIONS.md#ci-and-deployment) for required server settings
+and GitHub secrets. The server `.env` is not rewritten by deployments.
 
 ## Resources
 

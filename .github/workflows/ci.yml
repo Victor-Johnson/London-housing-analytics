@@ -4,50 +4,91 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+
 jobs:
-  python-tests:
+  tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: Install dependencies
-        run: pip install -r requirements-dev.txt
-
-      - name: Run pytest
-        working-directory: london_housing
-        run: pytest
-
-  dbt-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: pip install -r requirements-pipeline.txt
-
-      - name: Write throwaway dbt profile
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install app, pipeline and orchestration dependencies
+        run: pip install -r requirements-dev.txt -r requirements-orchestration.txt
+      - name: Check dependencies and shell syntax
         run: |
-          mkdir -p ~/.dbt
-          cat > ~/.dbt/profiles.yml <<EOF
-          london_housing:
-            target: ci
-            outputs:
-              ci:
-                type: duckdb
-                path: ci.duckdb
-                threads: 1
-          EOF
-
-      - name: dbt parse
+          python -m pip check
+          bash -n scripts/deploy.sh scripts/production-compose.sh
+      - name: Test app, ingestion, real dbt builds, publication and deployment recovery
         working-directory: london_housing
-        env:
-          DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
-        run: dbt parse
+        run: python -m pytest -q --junitxml=../test-results/pytest.xml --basetemp="${{ runner.temp }}/housing-tests"
+      - name: Preserve test and dbt diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            test-results/
+            ${{ runner.temp }}/housing-tests/**/dbt.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  containers:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HOUSING_IMAGE_TAG: ci
+      COMPOSE_PROJECT_NAME: housing-ci
+      DAGSTER_POSTGRES_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare non-production configuration
+        run: |
+          printf 'DAGSTER_POSTGRES_PASSWORD=ci-only-password\n' > "$RUNNER_TEMP/housing.env"
+          printf 'HOUSING_ENV_FILE=%s\n' "$RUNNER_TEMP/housing.env" >> "$GITHUB_ENV"
+      - name: Validate Compose and build both runtime images
+        run: |
+          docker compose config --quiet
+          docker build --target app -t london-housing-app:ci .
+          docker build --target pipeline -t london-housing-pipeline:ci .
+          docker run --rm --network none london-housing-app:ci python -m pip check
+          docker run --rm --network none london-housing-pipeline:ci python -m pip check
+      - name: Exercise PostgreSQL, Dagster services and Streamlit together
+        run: |
+          docker compose up -d --no-build --wait --wait-timeout 240
+          curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:8501/_stcore/health
+          curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3100/server_info
+          docker compose exec -T dagster-daemon dagster-daemon liveness-check
+          docker compose exec -T dagster-code dagster schedule list -w /app/docker/dagster/workspace.yaml
+      - name: Capture service logs
+        if: always()
+        run: |
+          mkdir -p test-results
+          docker compose logs --no-color > test-results/compose.log 2>&1
+      - name: Preserve container diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-logs
+          path: test-results/compose.log
+          retention-days: 14
+      - name: Clean up CI containers and volumes
+        if: always()
+        run: docker compose down --volumes --remove-orphans
