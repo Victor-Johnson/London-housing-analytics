@@ -182,6 +182,11 @@ docker compose exec -T dagster-code python -m orchestration.cli rollback
 docker compose exec -T dagster-code python -m orchestration.cli prune
 ```
 
+If the server or `dagster-code` stops during a refresh, Dagster keeps showing that run as
+started and later runs wait behind it until the four-hour limit. To clear it sooner,
+terminate the run in the Dagster UI and choose the force option (mark as canceled
+immediately). The published snapshot is unaffected.
+
 A source/schema/dbt failure requires fixing the cause and launching the full job
 again. Review `data/work/<run-id>/dbt.log` and Dagster events. Never run the old
 ingestion scripts against a published file. Keep the `data` directory and named
