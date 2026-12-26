@@ -3,10 +3,13 @@
 import csv
 import fcntl
 import hashlib
+import multiprocessing
 import os
 import shutil
 import subprocess
 import time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -41,7 +44,7 @@ REQUIRED_COLUMNS = {
 def connect(path: Path, read_only: bool = False):
     """Bound memory on the shared server; larger operations spill to disk."""
     return duckdb.connect(str(path), read_only=read_only, config={
-        "memory_limit": os.getenv("DUCKDB_MEMORY_LIMIT", "1500MB"), "threads": 2, "preserve_insertion_order": False})
+        "memory_limit": os.getenv("DUCKDB_MEMORY_LIMIT", "1000MB"), "threads": 2, "preserve_insertion_order": False})
 
 
 @contextmanager
@@ -58,6 +61,29 @@ def warehouse_lock(root: Path):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def isolated(function, *args):
+    """Run memory-heavy work in a child process.
+
+    If the system kills it for using too much memory, the run survives to record the failure
+    and clean up, instead of staying "started" with nothing behind it.
+    """
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        try:
+            return pool.submit(function, *args).result()
+        except BrokenProcessPool as exc:
+            raise RuntimeError(f"{function.__name__} was killed, most likely for running out of memory; "
+                               "see DUCKDB_MEMORY_LIMIT in OPERATIONS.md") from exc
+
+
+def clear_work(work: Path):
+    """Keep dbt diagnostic logs, but not large downloads, candidate databases or DuckDB spill files."""
+    for path in work.iterdir():
+        if path.is_file() and path.name != "dbt.log":
+            path.unlink(missing_ok=True)
+        elif path.name == "candidate.duckdb.tmp" and path.is_dir():
+            shutil.rmtree(path)
+
+
 def code_version() -> str:
     digest = hashlib.sha256()
     files = [PROJECT / "dbt_project.yml", PROJECT / "warehouse.py", PROJECT / "app/queries.py", PROJECT / "app/area_queries.py"]
@@ -71,22 +97,26 @@ def code_version() -> str:
 
 def prune(root: Path, retention_days: int = 7) -> int:
     """Called under the writer lock; preserve current, previous and the newest three snapshots."""
+    cutoff = time.time() - retention_days * 86400
+    # Holding the lock means no refresh is running, so files left here belong to one that was killed.
+    for work in (root / "work").glob("*"):
+        if work.is_dir() and not work.is_symlink():
+            if work.stat().st_mtime < cutoff:
+                shutil.rmtree(work)
+            else:
+                clear_work(work)
     manifest = read_manifest(root)
     if not manifest:
         return 0
     snapshots = sorted((root / "snapshots").glob("*.duckdb"), key=lambda p: p.stat().st_mtime, reverse=True)
     protected = {manifest.get("snapshot"), manifest.get("previous")}
     protected.update(str(path.relative_to(root)) for path in snapshots[:3])
-    cutoff = time.time() - retention_days * 86400
     removed = 0
     for path in snapshots:
         if str(path.relative_to(root)) not in protected and path.stat().st_mtime < cutoff:
             path.unlink()
             path.with_suffix(".json").unlink(missing_ok=True)
             removed += 1
-    for work in (root / "work").glob("*"):
-        if work.is_dir() and not work.is_symlink() and work.stat().st_mtime < cutoff:
-            shutil.rmtree(work)
     return removed
 
 

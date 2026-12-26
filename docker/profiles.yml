@@ -6,6 +6,6 @@ london_housing:
       path: "{{ env_var('DB_PATH') }}"
       threads: 1
       settings:
-        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '1500MB') }}"
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '1000MB') }}"
         threads: 2
         preserve_insertion_order: false

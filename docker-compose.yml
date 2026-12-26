@@ -8,7 +8,7 @@ x-pipeline: &pipeline
   environment:
     DAGSTER_HOME: /var/dagster
     WAREHOUSE_DIR: /data
-    DUCKDB_MEMORY_LIMIT: ${DUCKDB_MEMORY_LIMIT:-1500MB}
+    DUCKDB_MEMORY_LIMIT: ${DUCKDB_MEMORY_LIMIT:-1000MB}
     DAGSTER_POSTGRES_PASSWORD: ${DAGSTER_POSTGRES_PASSWORD:?Set DAGSTER_POSTGRES_PASSWORD in .env}
   volumes:
     - ./data:/data

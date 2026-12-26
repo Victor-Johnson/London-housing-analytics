@@ -69,6 +69,20 @@ def test_gap_detection():
     assert pipeline.needs_reconciliation(previous, {})
 
 
+def test_killed_child_process_is_reported_as_a_failure():
+    with pytest.raises(RuntimeError, match="memory"):
+        pipeline.isolated(os._exit, 137)
+
+
+def test_leftovers_from_a_killed_run_are_cleared_before_any_publication(tmp_path):
+    work = tmp_path / "work" / "killed-run"
+    (work / "candidate.duckdb.tmp").mkdir(parents=True)
+    for name in ("price_paid_full.csv", "candidate.duckdb", "candidate.duckdb.tmp/spill.tmp", "dbt.log"):
+        (work / name).write_text("x")
+    pipeline.prune(tmp_path)
+    assert [path.name for path in work.iterdir()] == ["dbt.log"]
+
+
 def test_lock_prevents_overlapping_writers(tmp_path):
     with pipeline.warehouse_lock(tmp_path):
         with pytest.raises(RuntimeError, match="lock"):

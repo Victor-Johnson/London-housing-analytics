@@ -26,9 +26,12 @@ needs depend on the expanded database and retained snapshots. This is more data
 than the existing partial local warehouse. Keep the legacy database until the first
 publication has been checked.
 
-DuckDB is limited to 1.5 GB of memory (`DUCKDB_MEMORY_LIMIT` in `.env` overrides it) and
+DuckDB is limited to 1 GB of memory (`DUCKDB_MEMORY_LIMIT` in `.env` overrides it) and
 spills to disk beyond that. The `dagster-code` container is capped at 2.5 GB, so an
 oversized refresh fails by itself instead of affecting other services on the server.
+On the full history, a refresh peaks at about 1.7 GB with this limit and 2.2 GB with 1.5 GB,
+at the same speed. The load runs in its own process, so if it is killed the run is still
+recorded as failed. The next refresh clears any large files a killed run left behind.
 
 Each run builds `data/work/<run-id>/candidate.duckdb`, executes real `dbt build`
 (models and tests), verifies app tables/columns/nonempty data, and checks the file's

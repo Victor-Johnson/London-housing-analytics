@@ -1,7 +1,6 @@
 """Launch `housing_refresh` as a whole; transient candidates never cross runs."""
 
 import os
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,12 +30,7 @@ def runtime(context):
             atomic_json(root / "last_refresh.json", {**status,
                         "finished_at": datetime.now(timezone.utc).isoformat(),
                         "status": "succeeded" if state["completed"] else "failed"})
-            # Keep dbt diagnostic logs, but not large temporary downloads or failed databases.
-            for path in work.iterdir():
-                if path.is_file() and path.name != "dbt.log":
-                    path.unlink(missing_ok=True)
-                elif path.name == "candidate.duckdb.tmp" and path.is_dir():
-                    shutil.rmtree(path)
+            pipeline.clear_work(work)
 
 
 RETRY = RetryPolicy(max_retries=2, delay=30, backoff=Backoff.EXPONENTIAL)
@@ -90,7 +84,7 @@ def rents_release(context: AssetExecutionContext) -> dict:
 @asset(required_resource_keys={"runtime"}, group_name="warehouse")
 def candidate_warehouse(context: AssetExecutionContext, price_paid_release: dict, hpi_release: dict, rents_release: dict) -> dict:
     state = context.resources.runtime
-    result = pipeline.build_candidate(state["root"], state["work"], state["previous"],
+    result = pipeline.isolated(pipeline.build_candidate, state["root"], state["work"], state["previous"],
         {"price_paid": price_paid_release, "hpi": hpi_release, "rents": rents_release}, state["force_rebuild"])
     context.add_output_metadata({"unchanged": result["unchanged"], "source_metrics": MetadataValue.json(result.get("metrics", {}))})
     return result
