@@ -77,7 +77,7 @@ trap recover ERR
 activated=1
 compose up -d --no-build --remove-orphans --wait --wait-timeout 180
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8501/_stcore/health >/dev/null
-curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3000/server_info >/dev/null
+curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3100/server_info >/dev/null
 compose exec -T dagster-daemon dagster-daemon liveness-check
 printf '%s\n' "$revision" > "$project/.deploy/current.tmp"
 mv "$project/.deploy/current.tmp" "$project/.deploy/current"

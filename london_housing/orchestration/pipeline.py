@@ -38,6 +38,12 @@ REQUIRED_COLUMNS = {
 }
 
 
+def connect(path: Path, read_only: bool = False):
+    """Bound memory on the shared server; larger operations spill to disk."""
+    return duckdb.connect(str(path), read_only=read_only, config={
+        "memory_limit": os.getenv("DUCKDB_MEMORY_LIMIT", "1500MB"), "threads": 2, "preserve_insertion_order": False})
+
+
 @contextmanager
 def warehouse_lock(root: Path):
     root.mkdir(parents=True, exist_ok=True)
@@ -169,7 +175,7 @@ def load_snapshot(con, table: str, release: dict, work: Path):
 
 def source_metrics(path: Path) -> dict:
     metrics = {}
-    with duckdb.connect(str(path), read_only=True) as con:
+    with connect(path, read_only=True) as con:
         for name, table, column, keys in (
             ("price_paid", "raw_transactions", "date_of_transfer", "transaction_id"),
             ("hpi", "raw_hpi", "Date", '"Date", "AreaCode"'),
@@ -195,7 +201,7 @@ def build_candidate(root: Path, work: Path, previous: dict, releases: dict, forc
         if shutil.disk_usage(root).free < existing.stat().st_size * 3:
             raise RuntimeError("Not enough free disk space for a candidate and rebuilt marts")
         shutil.copy2(existing, candidate)
-    with duckdb.connect(str(candidate)) as con:
+    with connect(candidate) as con:
         con.execute("BEGIN TRANSACTION")
         try:
             for name, release in releases.items():
@@ -233,7 +239,7 @@ def run_dbt(candidate: dict, work: Path):
 
 
 def validate_snapshot(path: Path, check_deletions: bool = True) -> dict:
-    with duckdb.connect(str(path), read_only=True) as con:
+    with connect(path, read_only=True) as con:
         counts = {}
         for table, columns in REQUIRED_COLUMNS.items():
             check_columns(con, table, columns)

@@ -74,7 +74,7 @@ jobs:
         run: |
           docker compose up -d --no-build --wait --wait-timeout 240
           curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:8501/_stcore/health
-          curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3000/server_info
+          curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3100/server_info
           docker compose exec -T dagster-daemon dagster-daemon liveness-check
           docker compose exec -T dagster-code dagster schedule list -w /app/docker/dagster/workspace.yaml
       - name: Capture service logs

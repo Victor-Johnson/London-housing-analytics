@@ -26,6 +26,10 @@ needs depend on the expanded database and retained snapshots. This is more data
 than the existing partial local warehouse. Keep the legacy database until the first
 publication has been checked.
 
+DuckDB is limited to 1.5 GB of memory (`DUCKDB_MEMORY_LIMIT` in `.env` overrides it) and
+spills to disk beyond that. The `dagster-code` container is capped at 2.5 GB, so an
+oversized refresh fails by itself instead of affecting other services on the server.
+
 Each run builds `data/work/<run-id>/candidate.duckdb`, executes real `dbt build`
 (models and tests), verifies app tables/columns/nonempty data, and checks the file's
 checksum before publication. `data/current.json` is replaced atomically. Streamlit
@@ -59,11 +63,11 @@ at run teardown; dbt diagnostic logs are retained for seven days.
 
    The app can continue reading the legacy database read-only while Dagster builds
    its first snapshot. The daemon, code service and PostgreSQL have no public ports;
-   the administrative UI is bound to `127.0.0.1:3000`.
-5. Open an SSH tunnel from your computer and visit `http://localhost:3000`:
+   the administrative UI is bound to `127.0.0.1:3100`.
+5. Open an SSH tunnel from your computer and visit `http://localhost:3100`:
 
    ```bash
-   ssh -L 3000:127.0.0.1:3000 victor@YOUR_VPS_HOST
+   ssh -L 3100:127.0.0.1:3100 victor@YOUR_VPS_HOST
    ```
 
 6. In Dagster, launch `housing_refresh`. Check every asset, the dbt log and the app.
