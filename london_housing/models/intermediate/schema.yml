@@ -64,12 +64,18 @@ models:
         description: "Lowest sale price recorded."
       - name: max_price
         description: "Highest sale price recorded."
-      - name: prev_month_avg_price
-        description: "Prior month average price for the same district, used to compute mom_change_pct."
+      - name: prev_month_median_price
+        description: "Median price in the previous calendar month. Null if the district had no sales that month."
+      - name: prev_month_transaction_count
+        description: "Qualifying sales in the previous calendar month."
       - name: mom_change_pct
-        description: "Month-on-month percentage change in average price for the district."
+        description: "Percentage change in median price from the previous calendar month. Null unless both months have at least min_monthly_sales sales."
       - name: rolling_3m_avg_price
-        description: "3-month rolling average price, smoothing short-term volatility."
+        description: "Mean price over the current and two previous calendar months, weighted by sales."
+      - name: is_provisional
+        description: "True for the newest provisional_months months, which are incomplete because sales are registered late."
+        tests:
+          - not_null
 
   - name: int_rents_enriched
     description: "Monthly district-level private rents with month-on-month change. Local authority rows only, already pre-aggregated by ONS."
@@ -87,6 +93,38 @@ models:
         tests:
           - not_null
       - name: prev_month_rental_price
-        description: "Prior month's mean rent for the same district, used to compute mom_change_pct."
+        description: "Mean rent in the previous calendar month. Null if that month is missing."
       - name: mom_change_pct
         description: "Month-on-month percentage change in mean rent for the district."
+
+unit_tests:
+  - name: price_change_needs_consecutive_months_with_enough_sales
+    description: "Change uses medians, skips gaps in the calendar and ignores months with too few sales."
+    model: int_price_index
+    overrides:
+      vars: {min_monthly_sales: 3, provisional_months: 2}
+    given:
+      - input: ref('stg_transactions')
+        format: sql
+        rows: |
+          select
+              date_of_transfer, price, 'HACKNEY' as district, 'GREATER LONDON' as county,
+              false as is_non_market_transfer, 'valid' as postcode_quality_flag
+          from (values
+              -- January: first month, nothing to compare with
+              (date '2024-01-05', 100), (date '2024-01-06', 100), (date '2024-01-07', 100),
+              -- February: median 110; one mansion moves the mean but not the median
+              (date '2024-02-05', 110), (date '2024-02-06', 110), (date '2024-02-07', 9000),
+              -- March: no sales. April must not be compared with February.
+              (date '2024-04-05', 200), (date '2024-04-06', 200), (date '2024-04-07', 200),
+              -- May: too few sales, which also blocks June
+              (date '2024-05-05', 300),
+              (date '2024-06-05', 200), (date '2024-06-06', 200), (date '2024-06-07', 200)
+          ) as sales(date_of_transfer, price)
+    expect:
+      rows:
+        - {transfer_month: '2024-01-01', transaction_count: 3, median_price: 100, prev_month_median_price: null, mom_change_pct: null, is_provisional: false}
+        - {transfer_month: '2024-02-01', transaction_count: 3, median_price: 110, prev_month_median_price: 100, mom_change_pct: 10.0, is_provisional: false}
+        - {transfer_month: '2024-04-01', transaction_count: 3, median_price: 200, prev_month_median_price: null, mom_change_pct: null, is_provisional: false}
+        - {transfer_month: '2024-05-01', transaction_count: 1, median_price: 300, prev_month_median_price: 200, mom_change_pct: null, is_provisional: true}
+        - {transfer_month: '2024-06-01', transaction_count: 3, median_price: 200, prev_month_median_price: 300, mom_change_pct: null, is_provisional: true}

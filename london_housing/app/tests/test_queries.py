@@ -25,6 +25,7 @@ def fixture_db(tmp_path, monkeypatch):
             ('2024-01-01', 'Barking',    'Greater London', 250000, 240000,  -8.0, 30),
             ('2024-01-01', 'Camden',     'Greater London', 700000, 690000,   3.0, 25),
             ('2024-01-01', 'Croydon',    'Greater London', 350000, 340000,   1.0,  5),
+            ('2024-01-01', 'Islington',  'Greater London', 650000, 640000,  NULL, 45),
             ('2024-02-01', 'Hackney',    'Greater London', 520000, 500000,   4.0, 35)
     """)
     con.close()
@@ -38,6 +39,20 @@ def test_get_top_rising_filters_by_min_transactions_and_orders_desc(fixture_db):
     districts = [r[0] for r in rising]
     assert "Croydon" not in districts  # only 5 transactions, below threshold
     assert districts == ["Hackney", "Camden", "Barking"]  # descending mom_change_pct
+    assert rising[0][2] == 480000  # the median, matching how the change is calculated
+
+
+def test_districts_without_a_comparable_month_are_never_ranked(fixture_db):
+    for ranked in (queries.get_top_rising("2024-01-01", limit=10), queries.get_top_falling("2024-01-01", limit=10)):
+        assert "Islington" not in [r[0] for r in ranked]
+
+
+def test_complete_months_exclude_provisional_and_support_older_snapshots(fixture_db):
+    assert queries.get_complete_months(fixture_db) == ["2024-02-01", "2024-01-01"]
+    with duckdb.connect(fixture_db) as con:
+        con.execute("ALTER TABLE fct_price_index ADD COLUMN is_provisional BOOLEAN")
+        con.execute("UPDATE fct_price_index SET is_provisional = transfer_month = '2024-02-01'")
+    assert queries.get_complete_months(fixture_db) == ["2024-01-01"]
 
 
 def test_get_top_falling_orders_ascending(fixture_db):

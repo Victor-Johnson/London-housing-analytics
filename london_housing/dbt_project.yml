@@ -38,3 +38,9 @@ models:
       +materialized: view
     marts: 
       +materialized: table
+
+vars:
+  # A monthly price change needs at least this many sales in both months.
+  min_monthly_sales: 20
+  # Newest months treated as incomplete, because sales are registered late.
+  provisional_months: 2

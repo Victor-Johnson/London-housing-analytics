@@ -97,6 +97,11 @@ def test_full_dagster_dbt_publish_noop_failure_and_rollback(tmp_path, releases, 
     original = read_manifest(root)
     assert pipeline.validate_snapshot(root / original["snapshot"])["fct_transactions"] == 40
     assert original["sources"]["price_paid"]["reconciled"]
+    with duckdb.connect(str(root / original["snapshot"]), read_only=True) as con:
+        assert con.execute("SELECT district, area_code, county FROM dim_district").fetchall() == [("HACKNEY", "E09000012", "GREATER LONDON")]
+        assert con.execute("SELECT count(*) FROM dim_date").fetchone()[0] == 365
+        assert con.execute("SELECT count(*) FROM fct_transactions JOIN dim_district USING (district) "
+                           "JOIN dim_property USING (property_key)").fetchone()[0] == 40
     assert json.loads((root / "last_refresh.json").read_text())["status"] == "succeeded"
 
     # Identical releases do not rebuild or republish.

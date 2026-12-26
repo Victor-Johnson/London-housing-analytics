@@ -87,9 +87,10 @@ london_housing/
 │       ├── fct_transactions.sql
 │       ├── fct_price_index.sql
 │       ├── fct_rents.sql
+│       ├── dim_district.sql                # one row per district, with ONS area code
 │       ├── dim_location.sql
 │       ├── dim_property.sql
-│       └── dim_time.sql
+│       └── dim_date.sql                    # complete daily calendar
 ├── app/
 │   ├── streamlit.py                       # Streamlit UI entrypoint + theme
 │   ├── queries.py                         # DuckDB query functions

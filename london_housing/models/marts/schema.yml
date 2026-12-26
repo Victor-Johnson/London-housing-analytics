@@ -24,6 +24,9 @@ models:
         description: "Date the sale completed."
         tests:
           - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_day
       - name: transaction_year
         description: "Calendar year."
       - name: transaction_month_num
@@ -32,10 +35,12 @@ models:
         description: "First day of the transfer month."
       - name: property_type
         description: "Decoded property type."
+      - name: property_key
+        description: "Joins to dim_property."
         tests:
           - relationships:
               to: ref('dim_property')
-              field: property_type
+              field: property_key
       - name: tenure
         description: "Freehold or Leasehold."
       - name: new_build_flag
@@ -48,7 +53,7 @@ models:
         description: "Local authority district."
         tests:
           - relationships:
-              to: ref('dim_location')
+              to: ref('dim_district')
               field: district
       - name: county
         description: "County."
@@ -60,7 +65,11 @@ models:
         description: "Source CSV filename from S3."
 
   - name: fct_price_index
-    description: "Monthly district-level price index with trend classification. Powers the Streamlit market briefing."
+    description: "Monthly district-level price index with trend classification. One row per district, county and month. Powers the Streamlit market briefing."
+    tests:
+      - unique_combination:
+          arguments:
+            columns: [transfer_month, district, county]
     columns:
       - name: transfer_month
         description: "First day of the aggregation month."
@@ -71,7 +80,7 @@ models:
         tests:
           - not_null
           - relationships:
-              to: ref('dim_location')
+              to: ref('dim_district')
               field: district
       - name: county
         description: "County."
@@ -85,20 +94,51 @@ models:
         description: "Lowest sale price."
       - name: max_price
         description: "Highest sale price."
-      - name: prev_month_avg_price
-        description: "Prior month average price for the district."
+      - name: prev_month_median_price
+        description: "Median price in the previous calendar month. Null if the district had no sales that month."
+      - name: prev_month_transaction_count
+        description: "Qualifying sales in the previous calendar month."
       - name: mom_change_pct
-        description: "Month-on-month percentage change in average price."
+        description: "Percentage change in median price from the previous calendar month. Null unless both months have at least min_monthly_sales sales."
       - name: rolling_3m_avg_price
-        description: "3-month rolling average price."
+        description: "Mean price over the current and two previous calendar months, weighted by sales."
+      - name: is_provisional
+        description: "True for the newest provisional_months months, which are incomplete because sales are registered late."
+        tests:
+          - not_null
       - name: price_trend
-        description: "Trend label: rising (>15% MoM), falling (<-15% MoM), stable, or insufficient_data."
+        description: "Trend label: rising (>15% MoM), falling (<-15% MoM), stable, or insufficient_data (no comparable previous month or too few sales)."
         tests:
           - accepted_values:
               values: ['rising', 'falling', 'stable', 'insufficient_data']
 
+  - name: dim_district
+    description: "One row per district. Join facts to this on district."
+    columns:
+      - name: district
+        description: "Land Registry district name. Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: area_code
+        description: "Official ONS area code. Null for abolished districts."
+        tests:
+          - unique
+      - name: county
+        description: "County on the district's most recent sale."
+      - name: region_name
+        description: "English region, or Wales. Null for abolished districts."
+      - name: first_sale_date
+        description: "Earliest sale in the data."
+      - name: last_sale_date
+        description: "Latest sale in the data."
+
   - name: dim_location
-    description: "Distinct district/county/town combinations for use as a location dimension."
+    description: "One row per district, county and town. A town lookup, not a join key for facts: joining on district alone duplicates rows. Use dim_district for that."
+    tests:
+      - unique_combination:
+          arguments:
+            columns: [district, county, town_city]
     columns:
       - name: district
         description: "Local authority district."
@@ -112,6 +152,11 @@ models:
   - name: dim_property
     description: "Distinct combinations of property type, tenure, and new-build status."
     columns:
+      - name: property_key
+        description: "property_type-tenure-new_build_flag. Primary key."
+        tests:
+          - unique
+          - not_null
       - name: property_type
         description: "Decoded property type."
         tests:
@@ -121,25 +166,38 @@ models:
       - name: new_build_flag
         description: "True if the property is a new build."
 
-  - name: dim_time
-    description: "Distinct time periods with season labels, derived from transaction dates."
+  - name: dim_date
+    description: "Daily calendar with one row per day and no gaps, covering every year with sales."
     columns:
-      - name: transaction_year
-        description: "Calendar year."
+      - name: date_day
+        description: "Calendar day. Primary key."
+        tests:
+          - unique
+          - not_null
+      - name: month_start
+        description: "First day of the month."
         tests:
           - not_null
-      - name: transaction_month_num
-        description: "Month number (1–12)."
-      - name: transaction_month
-        description: "First day of the month."
+      - name: year
+        description: "Calendar year."
+      - name: quarter
+        description: "Quarter number (1-4)."
+      - name: month_num
+        description: "Month number (1-12)."
+      - name: month_name
+        description: "Month name."
       - name: season
-        description: "Season: winter (Dec–Feb), spring (Mar–May), summer (Jun–Aug), autumn (Sep–Nov)."
+        description: "Season: winter (Dec-Feb), spring (Mar-May), summer (Jun-Aug), autumn (Sep-Nov)."
         tests:
           - accepted_values:
               values: ['winter', 'spring', 'summer', 'autumn']
 
   - name: fct_rents
-    description: "Monthly district-level private rents from the ONS Price Index of Private Rents. Powers the rent affordability calculator."
+    description: "Monthly district-level private rents from the ONS Price Index of Private Rents. One row per district and month. Powers the rent affordability calculator."
+    tests:
+      - unique_combination:
+          arguments:
+            columns: [time_period, district]
     columns:
       - name: time_period
         description: "First day of the month the rent statistics apply to."
@@ -150,7 +208,7 @@ models:
         tests:
           - not_null
           - relationships:
-              to: ref('dim_location')
+              to: ref('dim_district')
               field: district
       - name: region_name
         description: "English region, or Wales."

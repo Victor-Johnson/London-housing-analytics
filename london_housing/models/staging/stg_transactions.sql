@@ -63,4 +63,7 @@ case
     from source
 )
 
-select * from cleaned
+select
+    *,
+    property_type || '-' || tenure || '-' || new_build_flag as property_key
+from cleaned

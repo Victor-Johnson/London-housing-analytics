@@ -4,6 +4,7 @@ with source as (
 
 properties_table AS (
     SELECT DISTINCT
+        property_key,
         property_type,
         tenure,
         new_build_flag

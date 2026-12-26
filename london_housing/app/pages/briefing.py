@@ -3,23 +3,15 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import streamlit as st
-import duckdb
 import pandas as pd
 import plotly.express as px
-from app.queries import get_top_rising, get_top_falling, get_db_path
+from app.queries import get_complete_months, get_top_rising, get_top_falling, get_db_path
 from app.briefing_generator import generate_briefing
 
 
 @st.cache_data(ttl=3600)
 def get_available_months(db_path):
-    con = duckdb.connect(db_path, read_only=True)
-    rows = con.execute("""
-        SELECT DISTINCT strftime(transfer_month, '%Y-%m-%d')
-        FROM fct_price_index
-        ORDER BY 1 DESC
-    """).fetchall()
-    con.close()
-    return [r[0] for r in rows]
+    return get_complete_months(db_path)
 
 
 st.title("Market Briefing")
@@ -33,9 +25,10 @@ with st.expander("Where this data comes from"):
     st.markdown(
         "Every month's briefing is generated from HM Land Registry's official "
         "record of residential property sales. It ranks districts by month-on-"
-        "month price change, then an AI model writes a short, factual summary of "
-        "what moved and why it might have — districts with fewer than 20 sales "
-        "that month are excluded so the ranking isn't skewed by a handful of deals."
+        "month change in median price, then an AI model writes a short, factual summary of "
+        "what moved and why it might have. Districts need at least 20 sales in both "
+        "months, so the ranking isn't skewed by a handful of deals. The two newest "
+        "months are left out because many of their sales aren't registered yet."
     )
 
 months = get_available_months(get_db_path())
@@ -64,8 +57,8 @@ if st.button("Generate Briefing"):
             y="mom_change_pct",
             color="mom_change_pct",
             color_continuous_scale=["red", "white", "green"],
-            labels={"district": "District", "mom_change_pct": "Price change vs. last month"},
-            title=f"Month-on-month price change — {month}"
+            labels={"district": "District", "mom_change_pct": "Median price change vs. previous month"},
+            title=f"Month-on-month change in median price — {month}"
         )
         fig.update_yaxes(ticksuffix="%")
         fig.update_coloraxes(colorbar_ticksuffix="%")

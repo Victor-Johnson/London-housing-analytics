@@ -12,22 +12,18 @@ with_trend as (
     select
         *,
 
-        lag(rental_price, 1) over (
-            partition by district
-            order by time_period
-        ) as prev_month_rental_price,
-
-        round(
-            (rental_price - lag(rental_price, 1) over (
-                partition by district
-                order by time_period
-            )) / nullif(lag(rental_price, 1) over (
-                partition by district
-                order by time_period
-            ), 0) * 100
-        , 2) as mom_change_pct
+        -- Only compare with the calendar month before, never across a gap.
+        case
+            when lag(time_period) over district_months = time_period - interval 1 month
+            then lag(rental_price) over district_months
+        end as prev_month_rental_price
 
     from filtered
+    window district_months as (partition by district order by time_period)
 )
 
-select * from with_trend
+select
+    *,
+    round((rental_price - prev_month_rental_price)
+        / nullif(prev_month_rental_price, 0) * 100, 2) as mom_change_pct
+from with_trend

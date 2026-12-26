@@ -10,6 +10,7 @@ enriched_transactions as (
         price,
         date_of_transfer,
         postcode,
+        property_key,
         property_type,
         tenure,
         new_build_flag,

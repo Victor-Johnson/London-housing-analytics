@@ -40,3 +40,5 @@ def test_generate_briefing_includes_district_data_in_prompt(monkeypatch):
     assert "Hackney" in prompt
     assert "Barking" in prompt
     assert "2024-01-01" in prompt
+    assert "median price £500,000, +12.0%" in prompt
+    assert "median price £250,000, -8.0%" in prompt

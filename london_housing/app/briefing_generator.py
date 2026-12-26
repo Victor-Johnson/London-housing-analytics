@@ -16,11 +16,11 @@ def get_client() -> openai.OpenAI:
 
 def generate_briefing(month: str, rising: list, falling: list) -> str:
     rising_text = "\n".join([
-        f"- {r[0]}, {r[1]}: average price £{r[2]:,.0f}, up {r[3]}% month-on-month ({r[4]} transactions)"
+        f"- {r[0]}, {r[1]}: median price £{r[2]:,.0f}, {r[3]:+}% month-on-month ({r[4]} transactions)"
         for r in rising
     ])
     falling_text = "\n".join([
-        f"- {f[0]}, {f[1]}: average price £{f[2]:,.0f}, down {f[3]}% month-on-month ({f[4]} transactions)"
+        f"- {f[0]}, {f[1]}: median price £{f[2]:,.0f}, {f[3]:+}% month-on-month ({f[4]} transactions)"
         for f in falling
     ])
 
