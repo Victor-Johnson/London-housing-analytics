@@ -20,7 +20,7 @@ def main():
     else:
         if not os.getenv("DAGSTER_HOME"):
             raise SystemExit("Run this inside dagster-code, or launch housing_refresh from the Dagster UI.")
-        subprocess.run(["dagster", "job", "launch", "-m", "orchestration.definitions", "-j", "housing_refresh"],
+        subprocess.run(["dagster", "job", "launch", "-w", str(PROJECT.parent / "docker/dagster/workspace.yaml"), "-j", "housing_refresh"],
                        cwd=PROJECT, check=True)
 
 

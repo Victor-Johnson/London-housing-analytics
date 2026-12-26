@@ -1,31 +1,44 @@
 name: Refresh Data
 
 on:
-  schedule:
-    # Land Registry typically publishes the monthly update mid-month.
-    # 08:00 UTC on the 16th gives it a day's buffer.
-    - cron: "0 8 16 * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: housing-production
+  cancel-in-progress: false
 
 jobs:
   refresh:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
     steps:
-      - name: Refresh via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          port: 22
-          script: |
-            set -e
-            cd ~/housing-app/London-housing-analytics
-
-            docker compose --profile refresh run --rm refresh
-            docker compose restart app
-
-            # Confirm the refresh actually left every table the app needs.
-            docker compose run --rm --entrypoint "" app bash -c \
-              "cd london_housing && pytest app/tests/test_schema_health.py -v"
+      - name: Submit a refresh to the deployed Dagster instance
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?Missing VPS_HOST}" "${VPS_USER:?Missing VPS_USER}"
+          : "${VPS_SSH_KEY:?Missing VPS_SSH_KEY}" "${VPS_KNOWN_HOSTS:?Missing VPS_KNOWN_HOSTS}"
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/housing-ssh-XXXXXX")
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/housing-app/London-housing-analytics"
+          read -r revision < .deploy/current
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          bash ".deploy/releases/$revision/scripts/production-compose.sh" exec -T dagster-code \
+            dagster job launch -w /app/docker/dagster/workspace.yaml -j housing_refresh
+          REMOTE
+          echo 'Refresh submitted. Check completion and failure details in Dagster.'

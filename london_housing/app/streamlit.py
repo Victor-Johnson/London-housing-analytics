@@ -6,8 +6,8 @@ import streamlit as st
 import duckdb
 import json
 from pathlib import Path
-from app.queries import DB_PATH
-from warehouse import pin_snapshot, read_manifest
+from app.queries import DB_PATH, get_db_path
+from warehouse import pin_snapshot
 
 st.set_page_config(page_title="London Housing", page_icon="🏙️", layout="wide")
 
@@ -21,9 +21,12 @@ try:
     with pin_snapshot(DB_PATH):
         root = os.getenv("WAREHOUSE_DIR")
         if root:
-            manifest = read_manifest(Path(root))
+            metadata = Path(get_db_path()).with_suffix(".json")
+            manifest = json.loads(metadata.read_text()) if metadata.is_file() else {}
             if manifest:
                 st.sidebar.caption(f"Data published: {manifest['published_at'][:10]}")
+            else:
+                st.sidebar.info("Using legacy data until the first successful Dagster refresh.")
             status_path = Path(root) / "last_refresh.json"
             if status_path.exists():
                 status = json.loads(status_path.read_text())

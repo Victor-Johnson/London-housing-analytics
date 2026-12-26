@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dagster import (
-    AssetExecutionContext, Backoff, DefaultScheduleStatus, Definitions, MetadataValue,
+    AssetExecutionContext, AssetSelection, Backoff, DefaultScheduleStatus, Definitions, MetadataValue,
     RetryPolicy, ScheduleDefinition, asset, define_asset_job, in_process_executor, resource,
 )
 
@@ -18,11 +18,12 @@ from warehouse import atomic_json, read_manifest
 def runtime(context):
     root = Path(os.getenv("WAREHOUSE_DIR", str(pipeline.PROJECT.parent / "data"))).resolve()
     with pipeline.warehouse_lock(root):
-        work = root / "work" / context.run_id
+        pipeline.prune(root)
+        work = root / "work" / context.run.run_id
         work.mkdir(parents=True, exist_ok=True)
         state = {"root": root, "work": work, "previous": read_manifest(root), "completed": False,
                  **context.resource_config}
-        status = {"run_id": context.run_id, "started_at": datetime.now(timezone.utc).isoformat(), "status": "running"}
+        status = {"run_id": context.run.run_id, "started_at": datetime.now(timezone.utc).isoformat(), "status": "running"}
         atomic_json(root / "last_refresh.json", status)
         try:
             yield state
@@ -52,6 +53,11 @@ def price_paid_release(context: AssetExecutionContext) -> dict:
         context.log.info("Reconciling from the complete Price Paid file (first run, requested repair or release gap).")
         full = sources.archive_release("price_paid_full", sources.download_release(
             "price_paid_full", sources.discover_pp(full=True), state["work"]))
+        if monthly.get("last_modified") and full.get("last_modified"):
+            monthly_date = pipeline.parsedate_to_datetime(monthly["last_modified"])
+            full_date = pipeline.parsedate_to_datetime(full["last_modified"])
+            if (full_date.year, full_date.month) < (monthly_date.year, monthly_date.month):
+                raise ValueError("Complete Price Paid file is behind the monthly update; wait for publication to finish")
         # Ensure the monthly marker didn't advance while the full file downloaded.
         confirmation = sources.download_release("pp_confirmation", monthly["url"], state["work"], monthly)
         if confirmation["changed"]:
@@ -109,14 +115,15 @@ def validated_warehouse(context: AssetExecutionContext, dbt_models: dict) -> dic
 @asset(required_resource_keys={"runtime"}, group_name="warehouse")
 def published_warehouse(context: AssetExecutionContext, validated_warehouse: dict) -> dict:
     state = context.resources.runtime
-    result = pipeline.publish(state["root"], validated_warehouse, context.run_id)
+    result = pipeline.publish(state["root"], validated_warehouse, context.run.run_id)
     state["completed"] = True
     context.add_output_metadata({"snapshot": result["snapshot"], "unchanged": validated_warehouse["unchanged"]})
     return result
 
 
 refresh_job = define_asset_job(
-    "housing_refresh", selection="*", executor_def=in_process_executor,
+    "housing_refresh", selection=AssetSelection.assets(price_paid_release, hpi_release, rents_release, candidate_warehouse,
+                                                       dbt_models, validated_warehouse, published_warehouse), executor_def=in_process_executor,
     config={"resources": {"runtime": {"config": {"force_rebuild": False, "reconcile_price_paid": False}}}},
     tags={"dagster/max_runtime": "14400"},
 )

@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -60,6 +61,27 @@ def code_version() -> str:
         digest.update(str(path.relative_to(PROJECT)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()
+
+
+def prune(root: Path, retention_days: int = 7) -> int:
+    """Called under the writer lock; preserve current, previous and the newest three snapshots."""
+    manifest = read_manifest(root)
+    if not manifest:
+        return 0
+    snapshots = sorted((root / "snapshots").glob("*.duckdb"), key=lambda p: p.stat().st_mtime, reverse=True)
+    protected = {manifest.get("snapshot"), manifest.get("previous")}
+    protected.update(str(path.relative_to(root)) for path in snapshots[:3])
+    cutoff = time.time() - retention_days * 86400
+    removed = 0
+    for path in snapshots:
+        if str(path.relative_to(root)) not in protected and path.stat().st_mtime < cutoff:
+            path.unlink()
+            path.with_suffix(".json").unlink(missing_ok=True)
+            removed += 1
+    for work in (root / "work").glob("*"):
+        if work.is_dir() and not work.is_symlink() and work.stat().st_mtime < cutoff:
+            shutil.rmtree(work)
+    return removed
 
 
 def needs_reconciliation(previous: dict, current: dict) -> bool:
@@ -210,7 +232,7 @@ def run_dbt(candidate: dict, work: Path):
         raise RuntimeError(f"dbt build failed; see {work / 'dbt.log'}")
 
 
-def validate_snapshot(path: Path) -> dict:
+def validate_snapshot(path: Path, check_deletions: bool = True) -> dict:
     with duckdb.connect(str(path), read_only=True) as con:
         counts = {}
         for table, columns in REQUIRED_COLUMNS.items():
@@ -219,7 +241,7 @@ def validate_snapshot(path: Path) -> dict:
             if not count:
                 raise ValueError(f"Required app table {table} is empty")
             counts[table] = count
-        if con.execute("SELECT count(*) FROM fct_transactions WHERE record_status = 'D'").fetchone()[0]:
+        if check_deletions and con.execute("SELECT count(*) FROM fct_transactions WHERE record_status = 'D'").fetchone()[0]:
             raise ValueError("Deleted transactions leaked into the app mart")
     return counts
 

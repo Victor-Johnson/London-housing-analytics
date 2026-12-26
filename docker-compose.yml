@@ -1,22 +1,97 @@
+x-pipeline: &pipeline
+  build:
+    context: .
+    target: pipeline
+  image: london-housing-pipeline:${HOUSING_IMAGE_TAG:-local}
+  restart: unless-stopped
+  env_file: ${HOUSING_ENV_FILE:-.env}
+  environment:
+    DAGSTER_HOME: /var/dagster
+    WAREHOUSE_DIR: /data
+    DAGSTER_POSTGRES_PASSWORD: ${DAGSTER_POSTGRES_PASSWORD:?Set DAGSTER_POSTGRES_PASSWORD in .env}
+  volumes:
+    - ./data:/data
+    - dagster_home:/var/dagster
+    - ${HOUSING_RELEASE_DIR:-.}/docker/dagster/dagster.yaml:/var/dagster/dagster.yaml:ro
+
 services:
   app:
-    build: .
+    image: london-housing-app:${HOUSING_IMAGE_TAG:-local}
+    build:
+      context: .
+      target: app
     restart: unless-stopped
-    env_file: .env
+    env_file: ${HOUSING_ENV_FILE:-.env}
+    environment:
+      WAREHOUSE_DIR: /data
+      DB_PATH: /legacy/london_housing.duckdb
     ports:
       - "8501:8501"
     volumes:
-      - ./london_housing/london_housing.duckdb:/app/london_housing/london_housing.duckdb:ro
+      - ./data:/data:ro
+      - ./london_housing:/legacy:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
-  # Pulls the latest Land Registry monthly update and the latest ONS rent
-  # release, uploads both to S3, ingests them into the DuckDB file below, and
-  # rebuilds the dbt models. Not started by `docker compose up` — run
-  # explicitly:
-  #   docker compose --profile refresh run --rm refresh
-  refresh:
-    build: .
-    profiles: ["refresh"]
-    env_file: .env
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dagster
+      POSTGRES_DB: dagster
+      POSTGRES_PASSWORD: ${DAGSTER_POSTGRES_PASSWORD:?Set DAGSTER_POSTGRES_PASSWORD in .env}
     volumes:
-      - ./london_housing/london_housing.duckdb:/app/london_housing/london_housing.duckdb
-    command: ["python", "london_housing/ingest/refresh.py"]
+      - dagster_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dagster -d dagster"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  dagster-code:
+    <<: *pipeline
+    command: ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4000", "-m", "orchestration.definitions"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+  dagster-webserver:
+    <<: *pipeline
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-w", "/app/docker/dagster/workspace.yaml"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      dagster-code:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      start_period: 30s
+      retries: 5
+
+  dagster-daemon:
+    <<: *pipeline
+    command: ["dagster-daemon", "run", "-w", "/app/docker/dagster/workspace.yaml"]
+    depends_on:
+      dagster-code:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster-daemon", "liveness-check"]
+      interval: 30s
+      timeout: 15s
+      start_period: 60s
+      retries: 5
+
+volumes:
+  dagster_home:
+  dagster_postgres:

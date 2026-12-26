@@ -1,0 +1,22 @@
+storage:
+  postgres:
+    postgres_db:
+      username: dagster
+      password:
+        env: DAGSTER_POSTGRES_PASSWORD
+      hostname: postgres
+      db_name: dagster
+      port: 5432
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1
+run_launcher:
+  module: dagster.core.launcher
+  class: DefaultRunLauncher
+run_monitoring:
+  enabled: true
+  max_runtime_seconds: 14400
+telemetry:
+  enabled: false

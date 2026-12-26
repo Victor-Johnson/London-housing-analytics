@@ -21,3 +21,12 @@ london_housing/data/
 
 # macOS
 .DS_Store
+
+# Published snapshots, orchestration state, deployment releases and test reports
+/data/
+/.dagster/
+/.deploy/
+/test-results/
+
+# Private server notes (host, paths); the public runbook is OPERATIONS.md
+/DEPLOY.md

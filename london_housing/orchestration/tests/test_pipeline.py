@@ -2,6 +2,7 @@ import csv
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import duckdb
@@ -10,7 +11,7 @@ from openpyxl import Workbook
 
 from orchestration import pipeline, sources
 from orchestration.definitions import defs
-from warehouse import current_db_path, pin_snapshot, read_manifest
+from warehouse import atomic_json, current_db_path, pin_snapshot, read_manifest
 
 
 @pytest.fixture
@@ -136,12 +137,62 @@ def test_publish_rejects_unvalidated_or_changed_candidate(tmp_path):
     with pytest.raises(ValueError, match="validation"):
         pipeline.publish(tmp_path, candidate, "test-run")
     assert not (tmp_path / "current.json").exists()
+    candidate["validated_sha256"] = pipeline.file_digest(path)
+    path.write_bytes(b"changed after validation")
+    with pytest.raises(ValueError, match="changed after validation"):
+        pipeline.publish(tmp_path, candidate, "test-run")
+    assert not (tmp_path / "current.json").exists()
+
+
+def test_retention_protects_active_previous_and_recent_snapshots(tmp_path):
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    now = time.time()
+    for index in range(6):
+        path = snapshots / f"{index}.duckdb"
+        path.write_bytes(b"fixture")
+        stamp = now - (20 - index) * 86400
+        os.utime(path, (stamp, stamp))
+    atomic_json(tmp_path / "current.json", {"snapshot": "snapshots/0.duckdb", "previous": "snapshots/1.duckdb"})
+    assert pipeline.prune(tmp_path) == 1
+    assert {p.stem for p in snapshots.glob("*.duckdb")} == {"0", "1", "3", "4", "5"}
 
 
 def test_rent_discovery_ignores_attribute_order():
     links = sources.Links('''<a aria-label="Download: 18 February 2026 in xlsx format" class="x" href="/new.xlsx">new</a>
                             <a href="/old.xlsx" aria-label="Download: 21 January 2026 in xlsx format">old</a>''').links
     assert sources.latest_rent_link(links) == "/new.xlsx"
+
+
+def test_pp_discovery_follows_latest_monthly_page(monkeypatch):
+    base = "https://www.gov.uk/government/statistical-data-sets/price-paid-data-"
+    csv_url = "https://example.test/pp-monthly-update-new-version.csv"
+    pages = {
+        sources.PP_PAGE: [base + "december-2025", base + "october-2026", base + "single-file", base + "yearly-file", base + "release-2027"],
+        base + "october-2026": [csv_url],
+    }
+    monkeypatch.delenv("PP_MONTHLY_URL", raising=False)
+    monkeypatch.setattr(sources, "get_links", lambda url: [{"href": href} for href in pages[url]])
+    assert sources.discover_pp() == csv_url
+    pages[sources.PP_PAGE] = [base + "single-file"]
+    with pytest.raises(ValueError, match="layout"):
+        sources.discover_pp()
+
+
+def test_identical_redownload_keeps_existing_archive_location(tmp_path, monkeypatch):
+    class Response:
+        status_code = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def raise_for_status(self): pass
+        def iter_content(self, size): yield b"same bytes"
+    monkeypatch.setenv("WAREHOUSE_MIN_FREE_BYTES", "0")
+    monkeypatch.setattr(sources.requests, "get", lambda url, **kwargs: Response())
+    first = {**sources.download_release("hpi", "https://example.test/old", tmp_path), "s3_uri": "s3://test/hpi"}
+    again = sources.download_release("hpi", "https://example.test/new", tmp_path, first)
+    assert again["changed"] is False
+    assert again["s3_uri"] == "s3://test/hpi"
 
 
 def test_conditional_download_does_not_rearchive(tmp_path, monkeypatch):
