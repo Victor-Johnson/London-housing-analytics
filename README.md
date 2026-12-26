@@ -26,7 +26,7 @@ are displayed. Existing ingestion correction gaps remain a separate pipeline
 workstream; the page does not certify source correctness. Personal inputs are
 kept only in the active Streamlit session, with no account or user database.
 
-**Market briefing** — an AI model ranks districts by month-on-month price change and writes a short, factual summary of what moved.
+**Market briefing** — median prices, the biggest district rises and falls, breakdowns by property type and region, and a district lookup with rents. Every figure is calculated in SQL and compares three months of sales with the same three months a year earlier. An AI model can optionally put those figures into words.
 
 ![London Housing Market Briefing](Pictures/app_screenshot.png)
 
@@ -94,6 +94,7 @@ london_housing/
 ├── app/
 │   ├── streamlit.py                       # Streamlit UI entrypoint + theme
 │   ├── queries.py                         # DuckDB query functions
+│   ├── market_queries.py                  # SQL behind the market briefing
 │   ├── briefing_generator.py             # OpenAI market briefing
 │   ├── calculators.py                     # Pure mortgage/rent-affordability math
 │   ├── geo.py                             # Shared district boundary GeoJSON loader
