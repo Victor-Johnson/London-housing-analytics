@@ -12,6 +12,7 @@ SELECT
     transaction_year,
     transaction_month_num,
     transaction_month,
+    property_key,
     property_type,
     tenure,
     new_build_flag,

@@ -11,18 +11,34 @@ DB_PATH = os.getenv(
 def get_db_path():
     return current_db_path(DB_PATH)
 
+def get_complete_months(db_path: str) -> list[str]:
+    """Months fit for month-on-month comparison, newest first."""
+    with duckdb.connect(db_path, read_only=True) as con:
+        columns = {row[0] for row in con.execute("DESCRIBE fct_price_index").fetchall()}
+        # Snapshots published before this column existed are still served until the next refresh.
+        complete = "NOT is_provisional" if "is_provisional" in columns else "true"
+        rows = con.execute(f"""
+            SELECT DISTINCT strftime(transfer_month, '%Y-%m-%d')
+            FROM fct_price_index
+            WHERE {complete}
+            ORDER BY 1 DESC
+        """).fetchall()
+    return [row[0] for row in rows]
+
+
 def get_top_rising(month: str, min_transactions: int = 20, limit: int = 3):
     con = duckdb.connect(get_db_path(), read_only=True)
     result = con.execute("""
         select
             district,
             county,
-            avg_price,
+            median_price,
             mom_change_pct,
             transaction_count
         from fct_price_index
         where transfer_month = ?
         and transaction_count >= ?
+        and mom_change_pct is not null
         order by mom_change_pct desc
         limit ?
     """, [month, min_transactions, limit]).fetchall()
@@ -72,12 +88,13 @@ def get_top_falling(month: str, min_transactions: int = 20, limit: int = 3):
         select
             district,
             county,
-            avg_price,
+            median_price,
             mom_change_pct,
             transaction_count
         from fct_price_index
         where transfer_month = ?
         and transaction_count >= ?
+        and mom_change_pct is not null
         order by mom_change_pct asc
         limit ?
     """, [month, min_transactions, limit]).fetchall()

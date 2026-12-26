@@ -13,9 +13,11 @@ final as (
         median_price,
         min_price,
         max_price,
-        prev_month_avg_price,
+        prev_month_median_price,
+        prev_month_transaction_count,
         mom_change_pct,
         rolling_3m_avg_price,
+        is_provisional,
 
         case
             when mom_change_pct > 15  then 'rising'
